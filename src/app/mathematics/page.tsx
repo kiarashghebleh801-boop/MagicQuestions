@@ -16,6 +16,7 @@ import MathsQuestionDetails from "@/components/MathsQuestionDetails";
 export default function MathematicsPage() {
   const router = useRouter();
   const [ready, setReady] = useState(false);
+  const [accessError, setAccessError] = useState(false);
   const [email, setEmail] = useState("");
   const [isOwner, setIsOwner] = useState(false);
   const [selected, setSelected] = useState<string[]>(["Quadratics", "Algebra"]);
@@ -27,28 +28,71 @@ export default function MathematicsPage() {
 
   useEffect(() => {
     let active = true;
+    let attempt = 0;
+    let timeout: number | undefined;
+
+    function armTimeout() {
+      window.clearTimeout(timeout);
+      timeout = window.setTimeout(() => {
+        if (active) setAccessError(true);
+      }, 12000);
+    }
+
     async function checkAccess(session: Awaited<ReturnType<typeof supabase.auth.getSession>>["data"]["session"]) {
       if (!active) return;
-      if (!session) { router.replace("/login"); return; }
-      setEmail(session.user.email || "Account");
-      const { data: profile } = await supabase.from("profiles").select("role,banned").eq("id", session.user.id).maybeSingle();
-      if (profile?.banned) { router.replace("/banned"); return; }
-      setIsOwner(profile?.role === "owner");
-      await supabase.rpc("touch_last_seen");
-      setReady(true);
+      const revision = ++attempt;
+      if (!session) {
+        window.clearTimeout(timeout);
+        setReady(false);
+        router.replace("/login");
+        return;
+      }
+      try {
+        const { data: profile, error } = await supabase.from("profiles").select("role,banned").eq("id", session.user.id).maybeSingle();
+        if (!active || revision !== attempt) return;
+        window.clearTimeout(timeout);
+        if (error) { setReady(false); setAccessError(true); return; }
+        if (profile?.banned) { setReady(false); router.replace("/banned"); return; }
+        setEmail(session.user.email || "Account");
+        setIsOwner(profile?.role === "owner");
+        setAccessError(false);
+        setReady(true);
+        void supabase.rpc("touch_last_seen").then(({ error }) => {
+          if (error) console.warn("Could not update presence", error.message);
+        });
+      } catch {
+        if (active && revision === attempt) { window.clearTimeout(timeout); setAccessError(true); }
+      }
     }
-    supabase.auth.getSession().then(({ data }) => void checkAccess(data.session));
-    const { data: auth } = supabase.auth.onAuthStateChange((_event, session) => void checkAccess(session));
+
+    armTimeout();
+    let queued: number | undefined;
+    const { data: auth } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "TOKEN_REFRESHED") return;
+      ++attempt;
+      window.clearTimeout(queued);
+      armTimeout();
+      // Leave Supabase's auth callback before making another call on its client.
+      queued = window.setTimeout(() => void checkAccess(session), 0);
+    });
     const presenceTimer = window.setInterval(async () => {
       const { data } = await supabase.auth.getSession();
       if (data.session) await supabase.rpc("touch_last_seen");
     }, 60000);
-    return () => { active = false; auth.subscription.unsubscribe(); window.clearInterval(presenceTimer); };
+    return () => {
+      active = false;
+      auth.subscription.unsubscribe();
+      window.clearTimeout(queued);
+      window.clearTimeout(timeout);
+      window.clearInterval(presenceTimer);
+    };
   }, [router]);
 
   const formattedQuestions = useMemo(() => questions.filter(hasFormattedSource), []);
   const totalMarks = useMemo(() => paper.reduce((sum, q) => sum + q.marks, 0), [paper]);
   const results = useMemo(() => searchQuestions(query, selected).filter(hasFormattedSource), [query, selected]);
+
+  if (!ready && accessError) return <main className="authPage"><div role="alert"><p>Could not check your account. Please try again.</p><button onClick={() => window.location.reload()}>Retry</button></div></main>;
 
   if (!ready) return <main className="authPage"><div className="authLogo"><span>✦</span> MagicQuestions</div></main>;
 

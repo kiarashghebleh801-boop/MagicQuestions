@@ -48,8 +48,10 @@ export default function PhysicsPage() {
       } catch {}
       const { data: profile } = await supabase.from("profiles").select("banned").eq("id", data.session.user.id).maybeSingle();
       if (profile?.banned) { router.replace("/banned"); return; }
-      await supabase.rpc("touch_last_seen");
       setReady(true);
+      void supabase.rpc("touch_last_seen").then(({ error }) => {
+        if (error) console.warn("Could not update presence", error.message);
+      });
     });
   }, [router]);
 
