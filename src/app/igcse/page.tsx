@@ -43,18 +43,43 @@ function ChevronIcon() {
 
 export default function IgcsePage() {
   const router = useRouter();
+  const [accessError, setAccessError] = useState(false);
   const [ready, setReady] = useState(false);
   const [email, setEmail] = useState("");
 
   useEffect(() => {
-    supabase.auth.getSession().then(async ({ data }) => {
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      controller.abort();
+      if (active) setAccessError(true);
+    }, 12000);
+    supabase.auth.getSession().then(async ({ data, error }) => {
+      if (!active || controller.signal.aborted) return;
+      if (error) throw error;
       if (!data.session) { router.replace("/login"); return; }
       setEmail(data.session.user.email || "Account");
-      const { data: profile } = await supabase.from("profiles").select("banned").eq("id", data.session.user.id).maybeSingle();
+      const { data: profile, error: profileError } = await supabase.from("profiles").select("banned").eq("id", data.session.user.id).abortSignal(controller.signal).maybeSingle();
+      if (!active || controller.signal.aborted) return;
+      if (profileError) throw profileError;
       if (profile?.banned) { router.replace("/banned"); return; }
       setReady(true);
-    });
+    }).catch(() => {
+      if (active) setAccessError(true);
+    }).finally(() => window.clearTimeout(timer));
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [router]);
+
+  if (accessError) return <main className="authPage"><section className="authCard" role="alert">
+    <h1>We couldn't check your account</h1>
+    <p>Try again, or sign in again if your saved session is stuck.</p>
+    <button onClick={() => window.location.reload()}>Retry</button>{" "}
+    <a href="/login?reauth=1">Sign in again</a>
+  </section></main>;
 
   if (!ready) return <main style={{minHeight:"100vh",display:"grid",placeItems:"center",background:BG,color:"#f5ecd1"}}><div className="authLogo" style={{margin:0,color:"inherit"}}><span style={{color:GOLD}}>✦</span> MagicQuestions</div></main>;
 

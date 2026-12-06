@@ -92,7 +92,7 @@ export default function MathematicsPage() {
   const totalMarks = useMemo(() => paper.reduce((sum, q) => sum + q.marks, 0), [paper]);
   const results = useMemo(() => searchQuestions(query, selected).filter(hasFormattedSource), [query, selected]);
 
-  if (!ready && accessError) return <main className="authPage"><div role="alert"><p>Could not check your account. Please try again.</p><button onClick={() => window.location.reload()}>Retry</button></div></main>;
+  if (!ready && accessError) return <main className="authPage"><div role="alert"><p>Could not check your account. Please try again.</p><button onClick={() => window.location.reload()}>Retry</button>{" "}<a href="/login?reauth=1">Sign in again</a></div></main>;
 
   if (!ready) return <main className="authPage"><div className="authLogo"><span>✦</span> MagicQuestions</div></main>;
 

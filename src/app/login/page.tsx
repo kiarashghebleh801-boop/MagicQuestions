@@ -13,6 +13,7 @@ export default function LoginPage() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("reauth") === "1") return;
     supabase.auth.getSession().then(({ data }) => {
       if (data.session) router.replace("/");
     });

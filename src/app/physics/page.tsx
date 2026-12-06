@@ -18,6 +18,7 @@ import ScienceSwapModal from "@/components/ScienceSwapModal";
 
 export default function PhysicsPage() {
   const router = useRouter();
+  const [accessError, setAccessError] = useState(false);
   const [ready, setReady] = useState(false);
   const [email, setEmail] = useState("");
   const [trackerKey, setTrackerKey] = useState("mq-physics-tracker");
@@ -37,7 +38,15 @@ export default function PhysicsPage() {
   const [expandedQuestionId, setExpandedQuestionId] = useState<string | null>(null);
 
   useEffect(() => {
-    supabase.auth.getSession().then(async ({ data }) => {
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      controller.abort();
+      if (active) setAccessError(true);
+    }, 12000);
+    supabase.auth.getSession().then(async ({ data, error }) => {
+      if (!active || controller.signal.aborted) return;
+      if (error) throw error;
       if (!data.session) { router.replace("/login"); return; }
       setEmail(data.session.user.email || "Account");
       const key = `mq-physics-tracker-${data.session.user.id}`;
@@ -46,13 +55,22 @@ export default function PhysicsPage() {
         const saved = JSON.parse(window.localStorage.getItem(key) || "[]");
         if (Array.isArray(saved)) setCompletedTopics(saved.filter(x => typeof x === "string"));
       } catch {}
-      const { data: profile } = await supabase.from("profiles").select("banned").eq("id", data.session.user.id).maybeSingle();
+      const { data: profile, error: profileError } = await supabase.from("profiles").select("banned").eq("id", data.session.user.id).abortSignal(controller.signal).maybeSingle();
+      if (!active || controller.signal.aborted) return;
+      if (profileError) throw profileError;
       if (profile?.banned) { router.replace("/banned"); return; }
       setReady(true);
       void supabase.rpc("touch_last_seen").then(({ error }) => {
         if (error) console.warn("Could not update presence", error.message);
       });
-    });
+    }).catch(() => {
+      if (active) setAccessError(true);
+    }).finally(() => window.clearTimeout(timer));
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [router]);
 
   useEffect(() => {
@@ -74,6 +92,13 @@ export default function PhysicsPage() {
   }, [matchingQuestions, query]);
 
   const totalMarks = useMemo(() => paper.reduce((sum, q) => sum + q.marks, 0), [paper]);
+
+  if (accessError) return <main className="authPage"><section className="authCard" role="alert">
+    <h1>We couldn't check your account</h1>
+    <p>Try again, or sign in again if your saved session is stuck.</p>
+    <button onClick={() => window.location.reload()}>Retry</button>{" "}
+    <a href="/login?reauth=1">Sign in again</a>
+  </section></main>;
 
   if (!ready) return <main className="authPage"><div className="authLogo"><span>✦</span> MagicQuestions Physics</div></main>;
 
